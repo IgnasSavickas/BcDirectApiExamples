@@ -888,3 +888,24 @@ table.grid-edit .cell-lookup button {
   font-size: 12px;
   line-height: 1.2;
 }
+
+/* Setup: authentication mode switch */
+.auth-switch {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  margin: 10px 0 4px;
+  font-size: 14px;
+}
+
+.auth-switch > span {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.auth-switch label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+}
