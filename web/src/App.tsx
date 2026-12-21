@@ -4,8 +4,18 @@ import { CustomersPage } from "./pages/Customers.js";
 import { LiveEntity } from "./pages/LiveEntity.js";
 import { DeliverySheet } from "./pages/DeliverySheet.js";
 import { SalesOrders } from "./pages/SalesOrders.js";
+import { PlanningWorksheet } from "./pages/PlanningWorksheet.js";
+import { TransferOrders } from "./pages/TransferOrders.js";
 
-type Tab = "setup" | "customers" | "items" | "purchaseOrders" | "salesOrders" | "delivery";
+type Tab =
+  | "setup"
+  | "customers"
+  | "items"
+  | "purchaseOrders"
+  | "salesOrders"
+  | "planning"
+  | "transferOrders"
+  | "delivery";
 
 export function App() {
   const [tab, setTab] = useState<Tab>("setup");
@@ -40,6 +50,18 @@ export function App() {
             Sales Orders (live)
           </button>
           <button
+            className={tab === "planning" ? "active" : ""}
+            onClick={() => setTab("planning")}
+          >
+            Planning worksheet
+          </button>
+          <button
+            className={tab === "transferOrders" ? "active" : ""}
+            onClick={() => setTab("transferOrders")}
+          >
+            Transfer Orders
+          </button>
+          <button
             className={tab === "delivery" ? "active" : ""}
             onClick={() => setTab("delivery")}
           >
@@ -62,6 +84,8 @@ export function App() {
           />
         )}
         {tab === "salesOrders" && <SalesOrders />}
+        {tab === "planning" && <PlanningWorksheet />}
+        {tab === "transferOrders" && <TransferOrders />}
         {tab === "delivery" && <DeliverySheet />}
       </main>
     </div>

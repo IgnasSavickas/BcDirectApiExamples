@@ -3,6 +3,7 @@ import {
   ClientCredentialsAuth,
   companyLabel,
   STANDARD_ROUTE,
+  StaticTokenProvider,
   type BcRecord,
   type ProfileConfig,
 } from "@navapi/core";
@@ -20,8 +21,101 @@ async function resolveCompany(client: BcClient, setup: SetupRow): Promise<string
   return companyLabel(companies[0]);
 }
 
-/** Builds a navapi BcClient (targeting the official v2.0 API route) from setup. */
+// --- Basic authentication (on-prem / container BC) -------------------------
+//
+// navapi only speaks OAuth: it sends `Authorization: Bearer <token>` and builds
+// BC-online URLs (<base>/v2.0/<tenant>/<environment>/api/...). For Basic auth
+// we hand navapi a custom fetch that swaps in a Basic header and rewrites those
+// URLs to the on-prem shape (<base>/api/...), e.g.
+//   http://bccontainer:7048/BC/api/v2.0/companies
+// The placeholders below only exist so navapi has something to put in the URL.
+
+const BASIC_PLACEHOLDER_TENANT = "basic-auth";
+const BASIC_PLACEHOLDER_ENV = "basic-auth";
+
+const trimBase = (url: string) => url.trim().replace(/\/+$/, "");
+
+function assertBasicSetup(setup: SetupRow): void {
+  if (!setup.base_url) {
+    throw new SetupError("Base URL is required for Basic authentication (e.g. http://bccontainer:7048/BC).");
+  }
+  if (!setup.username) throw new SetupError("Username is not configured.");
+  if (!setup.password) throw new SetupError("Password is not configured.");
+}
+
+function basicAuthHeader(setup: SetupRow): string {
+  return "Basic " + Buffer.from(`${setup.username}:${setup.password}`).toString("base64");
+}
+
+/** Adds `?tenant=` for multitenant servers/containers (only when a tenant is set). */
+function withTenant(url: string, setup: SetupRow): string {
+  if (!setup.tenant_id) return url;
+  const u = new URL(url);
+  if (!u.searchParams.has("tenant")) u.searchParams.set("tenant", setup.tenant_id);
+  return u.toString();
+}
+
+/** fetch for navapi in Basic mode: on-prem URL + Basic header. */
+function basicFetch(setup: SetupRow): typeof fetch {
+  const base = trimBase(setup.base_url);
+  const onlineRoot = `${base}/v2.0/${BASIC_PLACEHOLDER_TENANT}/${BASIC_PLACEHOLDER_ENV}`;
+  return (input, init) => {
+    let url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    if (url.startsWith(onlineRoot)) url = base + url.slice(onlineRoot.length);
+    url = withTenant(url, setup);
+    const headers = new Headers(init?.headers);
+    headers.set("authorization", basicAuthHeader(setup));
+    return fetch(url, { ...init, headers });
+  };
+}
+
+/**
+ * A raw GET against BC outside navapi (e.g. a route's $metadata), for either
+ * auth mode. `path` is relative to the environment root, e.g. `api/<route>/$metadata`.
+ */
+async function bcRawGet(setup: SetupRow, path: string): Promise<Response> {
+  if (setup.auth_type === "basic") {
+    assertBasicSetup(setup);
+    const url = withTenant(`${trimBase(setup.base_url)}/${path}`, setup);
+    return fetch(url, { headers: { Authorization: basicAuthHeader(setup) } });
+  }
+  if (!setup.tenant_id || !setup.client_id || !setup.client_secret) {
+    throw new SetupError("Business Central connection is not configured.");
+  }
+  const auth = new ClientCredentialsAuth({
+    tenantId: setup.tenant_id,
+    clientId: setup.client_id,
+    clientSecret: setup.client_secret,
+  });
+  const token = await auth.getToken();
+  const baseUrl = trimBase(setup.base_url || "https://api.businesscentral.dynamics.com");
+  const env = setup.environment || "Production";
+  const url = `${baseUrl}/v2.0/${setup.tenant_id}/${env}/${path}`;
+  return fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+}
+
+/**
+ * Builds a navapi BcClient from setup: OAuth client credentials against BC
+ * online, or Basic auth against an on-prem / container BC.
+ */
 export function makeClient(setup: SetupRow): BcClient {
+  if (setup.auth_type === "basic") {
+    assertBasicSetup(setup);
+    return new BcClient({
+      profile: {
+        name: "bcdata",
+        credential: "app",
+        tenantId: BASIC_PLACEHOLDER_TENANT,
+        environment: BASIC_PLACEHOLDER_ENV,
+        company: setup.company || undefined,
+        baseUrl: trimBase(setup.base_url),
+      },
+      // Never sent: basicFetch replaces the Authorization header.
+      auth: new StaticTokenProvider("unused"),
+      fetch: basicFetch(setup),
+    });
+  }
+
   if (!setup.tenant_id) throw new SetupError("Tenant ID is not configured.");
   if (!setup.client_id) throw new SetupError("Client ID is not configured.");
   if (!setup.client_secret) throw new SetupError("Client secret is not configured.");
@@ -144,7 +238,13 @@ export const LIVE_ENTITIES: Record<
   items: { label: "Items", route: STANDARD_ROUTE, actions: [] },
   purchaseOrders: { label: "Purchase Orders", route: STANDARD_ROUTE, actions: ["receiveAndInvoice"] },
   // Sales orders live on the Marinar custom API, not the standard v2.0 route.
-  salesOrders: { label: "Sales Orders", route: "tenging/marinar/v1.0", actions: [] },
+  salesOrders: { label: "Sales Orders", route: "tenging/marinar/v1.0", actions: ["createPick"] },
+  planningOrders: { label: "Planning Worksheet", route: "tenging/marinar/v1.0", actions: [] },
+  transferOrders: { label: "Transfer Orders", route: "tenging/marinar/v1.0", actions: ["release", "reopen"] },
+  // Read-only lookup for the worksheet's Batch Name filter.
+  planningBatches: { label: "Planning Batches", route: "tenging/marinar/v1.0", actions: [] },
+  // Read-only lookup for the worksheet's locationCode drill-down.
+  locations: { label: "Locations", route: "tenging/marinar/v1.0", actions: [] },
 };
 
 export function assertEntity(entity: string): void {
@@ -235,19 +335,7 @@ export interface EntityField {
  * XML ourselves to recover real fields and enum members.
  */
 async function fetchRouteMetadataXml(setup: SetupRow, route: string): Promise<string> {
-  if (!setup.tenant_id || !setup.client_id || !setup.client_secret) {
-    throw new SetupError("Business Central connection is not configured.");
-  }
-  const auth = new ClientCredentialsAuth({
-    tenantId: setup.tenant_id,
-    clientId: setup.client_id,
-    clientSecret: setup.client_secret,
-  });
-  const token = await auth.getToken();
-  const baseUrl = setup.base_url || "https://api.businesscentral.dynamics.com";
-  const env = setup.environment || "Production";
-  const url = `${baseUrl}/v2.0/${setup.tenant_id}/${env}/api/${route}/$metadata`;
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+  const res = await bcRawGet(setup, `api/${route}/$metadata`);
   if (!res.ok) throw new SetupError(`Could not read $metadata (HTTP ${res.status}).`);
   return res.text();
 }
@@ -473,9 +561,21 @@ export async function marinarDeliveryTypes(setup: SetupRow): Promise<string[]> {
   return [...block[1].matchAll(/<Member[^>]*Name="([^"]+)"/g)].map((m) => m[1]);
 }
 
-// --- Sales order header + lines: read one, patch, delete ------------------
+// --- Editable Marinar records: read one, create, patch, delete ------------
 
-const MARINAR_WRITE_ENTITIES = new Set(["salesOrders", "salesOrderLines"]);
+/**
+ * Documents opened as a card (header + lines). `lines` is both the header's
+ * navigation property and the lines' own entity set (used to PATCH a line).
+ */
+export const MARINAR_DOCUMENTS: Record<string, { lines: string }> = {
+  salesOrders: { lines: "salesOrderLines" },
+  transferOrders: { lines: "transferOrderLines" },
+};
+
+const MARINAR_WRITE_ENTITIES = new Set([
+  "planningOrders",
+  ...Object.entries(MARINAR_DOCUMENTS).flatMap(([header, doc]) => [header, doc.lines]),
+]);
 
 function assertMarinarEntity(entity: string): void {
   if (!MARINAR_WRITE_ENTITIES.has(entity)) {
@@ -499,6 +599,21 @@ export async function getMarinarRecord(
   const client = makeClient(setup);
   const company = await resolveCompany(client, setup);
   return client.getRecord(entity, id, { route: MARINAR_ROUTE, company });
+}
+
+/** POST a new record with the supplied fields. Returns the created record. */
+export async function createMarinarRecord(
+  setup: SetupRow,
+  entity: string,
+  body: Record<string, unknown>,
+): Promise<BcRecord> {
+  assertMarinarEntity(entity);
+  if (!body || Object.keys(body).length === 0) {
+    throw new SetupError("Fill in at least one field.");
+  }
+  const client = makeClient(setup);
+  const company = await resolveCompany(client, setup);
+  return client.create(entity, body, { route: MARINAR_ROUTE, company });
 }
 
 /** PATCH only the supplied (changed) fields. navapi manages the ETag. */
@@ -529,15 +644,20 @@ export async function deleteMarinarRecord(
   await client.deleteRecord(entity, id, { route: MARINAR_ROUTE, company });
 }
 
-/** The lines of one sales order, via the salesOrderLines navigation. */
-export async function marinarOrderLines(setup: SetupRow, orderId: string): Promise<BcRecord[]> {
+/** The lines of one document (e.g. a sales or transfer order), via its lines navigation. */
+export async function marinarDocumentLines(
+  setup: SetupRow,
+  entity: string,
+  id: string,
+): Promise<{ linesEntity: string; lines: BcRecord[] }> {
+  const doc = Object.prototype.hasOwnProperty.call(MARINAR_DOCUMENTS, entity)
+    ? MARINAR_DOCUMENTS[entity]
+    : undefined;
+  if (!doc) throw new SetupError(`Entity '${entity}' has no lines here.`);
   const client = makeClient(setup);
   const company = await resolveCompany(client, setup);
-  const nav = await client.getNavigation("salesOrders", orderId, "salesOrderLines", {
-    route: MARINAR_ROUTE,
-    company,
-  });
-  return nav.items;
+  const nav = await client.getNavigation(entity, id, doc.lines, { route: MARINAR_ROUTE, company });
+  return { linesEntity: doc.lines, lines: nav.items };
 }
 
 export interface SalesOrderLineInput {
