@@ -60,6 +60,12 @@ export async function migrate(): Promise<void> {
     );
     INSERT INTO bc_setup (id) VALUES (1) ON CONFLICT (id) DO NOTHING;
 
+    -- Authentication mode: 'oauth' (Entra client credentials, BC online) or
+    -- 'basic' (username + password / web service access key, on-prem or container BC).
+    ALTER TABLE bc_setup ADD COLUMN IF NOT EXISTS auth_type text NOT NULL DEFAULT 'oauth';
+    ALTER TABLE bc_setup ADD COLUMN IF NOT EXISTS username  text NOT NULL DEFAULT '';
+    ALTER TABLE bc_setup ADD COLUMN IF NOT EXISTS password  text NOT NULL DEFAULT '';
+
     CREATE TABLE IF NOT EXISTS customers (
       id                     text PRIMARY KEY,
       number                 text,
@@ -118,10 +124,15 @@ export async function deleteDeliveryLine(id: string): Promise<void> {
   await pool.query("DELETE FROM delivery_sheet WHERE id = $1", [id]);
 }
 
+export type AuthType = "oauth" | "basic";
+
 export interface SetupRow {
+  auth_type: AuthType;
   tenant_id: string;
   client_id: string;
   client_secret: string;
+  username: string;
+  password: string;
   environment: string;
   company: string;
   base_url: string;
@@ -130,15 +141,20 @@ export interface SetupRow {
 
 export async function getSetup(): Promise<SetupRow> {
   const { rows } = await pool.query<SetupRow>(
-    "SELECT tenant_id, client_id, client_secret, environment, company, base_url, updated_at FROM bc_setup WHERE id = 1",
+    `SELECT auth_type, tenant_id, client_id, client_secret, username, password,
+            environment, company, base_url, updated_at
+     FROM bc_setup WHERE id = 1`,
   );
   return rows[0];
 }
 
 export interface SetupInput {
+  auth_type: AuthType;
   tenant_id: string;
   client_id: string;
   client_secret?: string; // when omitted/blank, keep the stored secret
+  username: string;
+  password?: string; // when omitted/blank, keep the stored password
   environment: string;
   company: string;
   base_url: string;
@@ -147,18 +163,24 @@ export interface SetupInput {
 export async function saveSetup(input: SetupInput): Promise<void> {
   await pool.query(
     `UPDATE bc_setup SET
-       tenant_id     = $1,
-       client_id     = $2,
-       client_secret = CASE WHEN $3::text IS NULL OR $3 = '' THEN client_secret ELSE $3 END,
-       environment   = $4,
-       company       = $5,
-       base_url      = $6,
+       auth_type     = $1,
+       tenant_id     = $2,
+       client_id     = $3,
+       client_secret = CASE WHEN $4::text IS NULL OR $4 = '' THEN client_secret ELSE $4 END,
+       username      = $5,
+       password      = CASE WHEN $6::text IS NULL OR $6 = '' THEN password ELSE $6 END,
+       environment   = $7,
+       company       = $8,
+       base_url      = $9,
        updated_at    = now()
      WHERE id = 1`,
     [
+      input.auth_type,
       input.tenant_id,
       input.client_id,
       input.client_secret ?? "",
+      input.username,
+      input.password ?? "",
       input.environment,
       input.company,
       input.base_url,
