@@ -240,7 +240,7 @@ export const LIVE_ENTITIES: Record<
   // Sales orders live on the Marinar custom API, not the standard v2.0 route.
   salesOrders: { label: "Sales Orders", route: "tenging/marinar/v1.0", actions: ["createPick"] },
   planningOrders: { label: "Planning Worksheet", route: "tenging/marinar/v1.0", actions: [] },
-  transferOrders: { label: "Transfer Orders", route: "tenging/marinar/v1.0", actions: ["release", "reopen"] },
+  transferOrders: { label: "Transfer Orders", route: "tenging/marinar/v1.0", actions: ["release", "reopen", "createPick", "createPutAway"] },
   // Read-only lookup for the worksheet's Batch Name filter.
   planningBatches: { label: "Planning Batches", route: "tenging/marinar/v1.0", actions: [] },
   // Read-only lookup for the worksheet's locationCode drill-down.

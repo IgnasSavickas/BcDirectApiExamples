@@ -169,6 +169,75 @@ export function DocumentCard(props: {
   );
 }
 
+// --- Two-step bound-action button (Create Pick, Create Put-Away, …) ---------
+
+/**
+ * Header button that runs a BC bound action on the saved document after a
+ * confirm click. Disabled while the card has unsaved changes; reloads the
+ * card on success.
+ */
+export function ConfirmActionButton(
+  props: CardActionContext & {
+    entity: string;
+    id: string;
+    /** Bound action name, e.g. "createPick". */
+    action: string;
+    /** Button text, e.g. "Create Pick". */
+    label: string;
+    /** Text while running, e.g. "Creating pick…". */
+    busyLabel: string;
+    /** Message on success, e.g. "Pick created." */
+    successText: string;
+    /** Tooltip when enabled. */
+    hint: string;
+  },
+) {
+  const { entity, id, action, label, busyLabel, successText, hint, dirty, reload, setResult } = props;
+  const [confirm, setConfirm] = useState(false);
+  const [running, setRunning] = useState(false);
+
+  async function run() {
+    setConfirm(false);
+    setRunning(true);
+    setResult(null);
+    try {
+      const { outcome } = await api.runAction(entity, id, action);
+      if (outcome.ok) {
+        setResult({ ok: true, text: successText });
+        reload(); // the document may have changed
+      } else {
+        setResult({ ok: false, text: outcome.error ?? `${label} failed.` });
+      }
+    } catch (e) {
+      setResult({ ok: false, text: (e as Error).message });
+    } finally {
+      setRunning(false);
+    }
+  }
+
+  if (confirm) {
+    return (
+      <>
+        <button className="primary" onClick={run}>
+          Confirm {label.toLowerCase()}
+        </button>
+        <button onClick={() => setConfirm(false)}>Cancel</button>
+      </>
+    );
+  }
+  return (
+    <button
+      onClick={() => setConfirm(true)}
+      disabled={running || dirty > 0}
+      title={
+        dirty > 0 ? `Submit or discard your changes first — ${label} runs on the saved document` : hint
+      }
+    >
+      {running ? busyLabel : label}
+    </button>
+  );
+}
+
 // --- Lines grid (inline editable) -----------------------------------------
 
 function DocumentLines(props: { entity: string; id: string; label: string }) {

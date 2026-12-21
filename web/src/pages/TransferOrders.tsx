@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { api } from "../api.js";
-import { DocumentCard, type CardActionContext } from "./DocumentCard.js";
+import { ConfirmActionButton, DocumentCard, type CardActionContext } from "./DocumentCard.js";
 import { LiveEntity } from "./LiveEntity.js";
 
 /** Transfer Orders: the live list, and a click on a row opens the order card. */
@@ -14,7 +14,31 @@ export function TransferOrders() {
         label="Transfer Order"
         id={openId}
         onBack={() => setOpenId(null)}
-        actions={(ctx) => <ReleaseReopen {...ctx} id={openId} />}
+        actions={(ctx) => (
+          <>
+            <ReleaseReopen {...ctx} id={openId} />
+            <ConfirmActionButton
+              {...ctx}
+              entity="transferOrders"
+              id={openId}
+              action="createPick"
+              label="Create Pick"
+              busyLabel="Creating pick…"
+              successText="Pick created."
+              hint="Create a warehouse pick for this transfer order in Business Central"
+            />
+            <ConfirmActionButton
+              {...ctx}
+              entity="transferOrders"
+              id={openId}
+              action="createPutAway"
+              label="Create Put-Away"
+              busyLabel="Creating put-away…"
+              successText="Put-away created."
+              hint="Create a warehouse put-away for this transfer order in Business Central"
+            />
+          </>
+        )}
       />
     );
   }
