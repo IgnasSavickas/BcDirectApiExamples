@@ -21,7 +21,7 @@ import {
   marinarCustomers,
   marinarDeliveryTypes,
   marinarFields,
-  marinarOrderLines,
+  marinarDocumentLines,
   marinarShipToAddresses,
   updateMarinarRecord,
   type SalesOrderInput,
@@ -60,12 +60,15 @@ await migrate();
 app.get("/api/setup", async () => {
   const s = await getSetup();
   return {
+    auth_type: s.auth_type,
     tenant_id: s.tenant_id,
     client_id: s.client_id,
+    username: s.username,
     environment: s.environment,
     company: s.company,
     base_url: s.base_url,
     has_client_secret: s.client_secret.length > 0,
+    has_password: s.password.length > 0,
     updated_at: s.updated_at,
   };
 });
@@ -73,9 +76,12 @@ app.get("/api/setup", async () => {
 app.put<{ Body: SetupInput }>("/api/setup", async (req) => {
   const b = req.body ?? ({} as SetupInput);
   await saveSetup({
+    auth_type: b.auth_type === "basic" ? "basic" : "oauth",
     tenant_id: (b.tenant_id ?? "").trim(),
     client_id: (b.client_id ?? "").trim(),
     client_secret: b.client_secret, // blank = keep existing
+    username: (b.username ?? "").trim(),
+    password: b.password, // blank = keep existing
     environment: (b.environment ?? "Production").trim(),
     company: (b.company ?? "").trim(),
     base_url: (b.base_url ?? "").trim(),
@@ -217,67 +223,60 @@ app.get<{ Params: { entity: string } }>("/api/marinar/fields/:entity", async (re
   }
 });
 
-// One full sales order (card view).
-app.get<{ Params: { id: string } }>("/api/marinar/sales-orders/:id", async (req, reply) => {
-  try {
-    return { order: await getMarinarRecord(await getSetup(), "salesOrders", req.params.id) };
-  } catch (err) {
-    return reply.status(400).send({ error: describe(err) });
-  }
-});
+// --- Document cards (sales orders, transfer orders): one record + its lines --
+// Generic over the documents allow-listed in MARINAR_DOCUMENTS / MARINAR_WRITE_ENTITIES.
 
-// PATCH the sales order header with only the changed fields.
-app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>(
-  "/api/marinar/sales-orders/:id",
+// One full record (card header).
+app.get<{ Params: { entity: string; id: string } }>(
+  "/api/marinar/records/:entity/:id",
   async (req, reply) => {
     try {
-      const order = await updateMarinarRecord(
-        await getSetup(),
-        "salesOrders",
-        req.params.id,
-        req.body ?? {},
-      );
-      return { order };
+      return {
+        record: await getMarinarRecord(await getSetup(), req.params.entity, req.params.id),
+      };
     } catch (err) {
       return reply.status(400).send({ error: describe(err) });
     }
   },
 );
 
-// DELETE the sales order.
-app.delete<{ Params: { id: string } }>("/api/marinar/sales-orders/:id", async (req, reply) => {
-  try {
-    await deleteMarinarRecord(await getSetup(), "salesOrders", req.params.id);
-    return { ok: true };
-  } catch (err) {
-    return reply.status(400).send({ error: describe(err) });
-  }
-});
-
-// The order's lines (bottom grid).
-app.get<{ Params: { id: string } }>(
-  "/api/marinar/sales-orders/:id/lines",
+// PATCH a record (header or line) with only the changed fields.
+app.patch<{ Params: { entity: string; id: string }; Body: Record<string, unknown> }>(
+  "/api/marinar/records/:entity/:id",
   async (req, reply) => {
     try {
-      return { lines: await marinarOrderLines(await getSetup(), req.params.id) };
+      const record = await updateMarinarRecord(
+        await getSetup(),
+        req.params.entity,
+        req.params.id,
+        req.body ?? {},
+      );
+      return { record };
     } catch (err) {
       return reply.status(400).send({ error: describe(err) });
     }
   },
 );
 
-// PATCH one sales order line with only the changed fields.
-app.patch<{ Params: { id: string }; Body: Record<string, unknown> }>(
-  "/api/marinar/sales-order-lines/:id",
+// DELETE a record.
+app.delete<{ Params: { entity: string; id: string } }>(
+  "/api/marinar/records/:entity/:id",
   async (req, reply) => {
     try {
-      const line = await updateMarinarRecord(
-        await getSetup(),
-        "salesOrderLines",
-        req.params.id,
-        req.body ?? {},
-      );
-      return { line };
+      await deleteMarinarRecord(await getSetup(), req.params.entity, req.params.id);
+      return { ok: true };
+    } catch (err) {
+      return reply.status(400).send({ error: describe(err) });
+    }
+  },
+);
+
+// A document's lines (card's bottom grid), via its lines navigation.
+app.get<{ Params: { entity: string; id: string } }>(
+  "/api/marinar/records/:entity/:id/lines",
+  async (req, reply) => {
+    try {
+      return await marinarDocumentLines(await getSetup(), req.params.entity, req.params.id);
     } catch (err) {
       return reply.status(400).send({ error: describe(err) });
     }

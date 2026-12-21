@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
-import { api, type EntityField, type Rec } from "../api.js";
+import { useState } from "react";
+import { api } from "../api.js";
+import { DocumentCard, type CardActionContext } from "./DocumentCard.js";
 import { LiveEntity } from "./LiveEntity.js";
-import { coerce, FieldInput, fmt, READONLY } from "./fieldEditing.js";
 
 // --- Page: list <-> card ---------------------------------------------------
 
@@ -9,7 +9,15 @@ export function SalesOrders() {
   const [openId, setOpenId] = useState<string | null>(null);
 
   if (openId) {
-    return <SalesOrderCard id={openId} onBack={() => setOpenId(null)} />;
+    return (
+      <DocumentCard
+        entity="salesOrders"
+        label="Sales Order"
+        id={openId}
+        onBack={() => setOpenId(null)}
+        actions={(ctx) => <CreatePick {...ctx} id={openId} />}
+      />
+    );
   }
   return (
     <LiveEntity
@@ -21,94 +29,23 @@ export function SalesOrders() {
   );
 }
 
-// --- Order card (header) ---------------------------------------------------
+// --- Create Pick (createPick bound action) ---------------------------------
 
-function SalesOrderCard(props: { id: string; onBack: () => void }) {
-  const { id, onBack } = props;
-  const [order, setOrder] = useState<Rec | null>(null);
-  const [fields, setFields] = useState<EntityField[]>([]);
-  const [edits, setEdits] = useState<Record<string, string>>({});
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [confirmPick, setConfirmPick] = useState(false);
+/** Two-step button that runs createPick (warehouse pick for this order) in BC. */
+function CreatePick(props: CardActionContext & { id: string }) {
+  const { id, dirty, reload, setResult } = props;
+  const [confirm, setConfirm] = useState(false);
   const [picking, setPicking] = useState(false);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [o, f] = await Promise.all([
-        api.getSalesOrder(id),
-        api.marinarFields("salesOrders"),
-      ]);
-      setOrder(o.order);
-      setFields(f.fields);
-      setEdits({});
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, [id]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const orig = (name: string) => fmt(order?.[name]);
-  const current = (name: string) => (name in edits ? edits[name] : orig(name));
-  const dirty = fields.filter((f) => f.name in edits && edits[f.name] !== orig(f.name));
-
-  function setField(name: string, v: string) {
-    setResult(null);
-    setEdits((e) => ({ ...e, [name]: v }));
-  }
-
-  async function submit() {
-    if (dirty.length === 0) return;
-    const patch: Record<string, unknown> = {};
-    for (const f of dirty) patch[f.name] = coerce(f.type, edits[f.name]);
-    setSaving(true);
-    setResult(null);
-    try {
-      const { order } = await api.patchSalesOrder(id, patch);
-      setOrder(order);
-      setEdits({});
-      setResult({ ok: true, text: `Saved ${dirty.length} change(s).` });
-    } catch (e) {
-      setResult({ ok: false, text: (e as Error).message });
-    } finally {
-      setSaving(false);
-    }
-  }
-
-  async function doDelete() {
-    setDeleting(true);
-    setResult(null);
-    try {
-      await api.deleteSalesOrder(id);
-      onBack();
-    } catch (e) {
-      setResult({ ok: false, text: (e as Error).message });
-      setDeleting(false);
-      setConfirmDelete(false);
-    }
-  }
-
-  /** Runs the createPick bound action (warehouse pick for this order) in BC. */
-  async function doCreatePick() {
-    setConfirmPick(false);
+  async function run() {
+    setConfirm(false);
     setPicking(true);
     setResult(null);
     try {
       const { outcome } = await api.runAction("salesOrders", id, "createPick");
       if (outcome.ok) {
         setResult({ ok: true, text: "Pick created." });
-        load(); // the order may have changed (e.g. status)
+        reload(); // the order may have changed (e.g. status)
       } else {
         setResult({ ok: false, text: outcome.error ?? "Create Pick failed." });
       }
@@ -119,230 +56,27 @@ function SalesOrderCard(props: { id: string; onBack: () => void }) {
     }
   }
 
-  const title = order ? `Sales Order ${fmt(order.number)}` : "Sales Order";
-
-  return (
-    <section className="card">
-      <div className="card-head">
-        <div className="card-head-left">
-          <button onClick={onBack}>‹ Back</button>
-          <h2>{title}</h2>
-          {dirty.length > 0 && <span className="dirty-badge">{dirty.length} unsaved</span>}
-        </div>
-        <div className="card-head-right">
-          <button className="primary" onClick={submit} disabled={saving || dirty.length === 0}>
-            {saving ? "Submitting…" : "Submit changes"}
-          </button>
-          {!confirmPick ? (
-            <button
-              onClick={() => setConfirmPick(true)}
-              disabled={!order || picking || dirty.length > 0}
-              title={
-                dirty.length > 0
-                  ? "Submit or discard your changes first — Create Pick runs on the saved order"
-                  : "Create a warehouse pick for this order in Business Central"
-              }
-            >
-              {picking ? "Creating pick…" : "Create Pick"}
-            </button>
-          ) : (
-            <>
-              <button className="primary" onClick={doCreatePick}>
-                Confirm create pick
-              </button>
-              <button onClick={() => setConfirmPick(false)}>Cancel</button>
-            </>
-          )}
-          {!confirmDelete ? (
-            <button className="danger" onClick={() => setConfirmDelete(true)} disabled={deleting}>
-              Delete order
-            </button>
-          ) : (
-            <>
-              <button className="danger" onClick={doDelete} disabled={deleting}>
-                {deleting ? "Deleting…" : "Confirm delete"}
-              </button>
-              <button onClick={() => setConfirmDelete(false)} disabled={deleting}>
-                Cancel
-              </button>
-            </>
-          )}
-        </div>
-      </div>
-
-      {error && <div className="msg err">{error}</div>}
-      {result && <div className={`msg ${result.ok ? "ok" : "err"}`}>{result.text}</div>}
-      {loading && <p className="hint">Loading…</p>}
-
-      {order && (
-        <>
-          <h4>Header fields</h4>
-          <div className="field-grid">
-            {fields.map((f) => {
-              const ro = READONLY.has(f.name);
-              const isDirty = f.name in edits && edits[f.name] !== orig(f.name);
-              return (
-                <label key={f.name} className={`fg-item${isDirty ? " dirty" : ""}`}>
-                  <span>
-                    {f.name}
-                    <em>{f.type.replace("Microsoft.NAV.", "").replace("Edm.", "")}</em>
-                  </span>
-                  <FieldInput
-                    field={f}
-                    value={current(f.name)}
-                    disabled={ro}
-                    onChange={(v) => setField(f.name, v)}
-                  />
-                </label>
-              );
-            })}
-          </div>
-
-          <SalesOrderLines orderId={id} />
-        </>
-      )}
-    </section>
-  );
-}
-
-// --- Lines grid (inline editable) -----------------------------------------
-
-function SalesOrderLines({ orderId }: { orderId: string }) {
-  const [lines, setLines] = useState<Rec[]>([]);
-  const [fields, setFields] = useState<EntityField[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-  const [result, setResult] = useState<{ ok: boolean; text: string } | null>(null);
-  // edits keyed by line id -> field -> new string value
-  const [edits, setEdits] = useState<Record<string, Record<string, string>>>({});
-
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const [l, f] = await Promise.all([
-        api.getSalesOrderLines(orderId),
-        api.marinarFields("salesOrderLines"),
-      ]);
-      setLines(l.lines);
-      setFields(f.fields);
-      setEdits({});
-    } catch (e) {
-      setError((e as Error).message);
-    } finally {
-      setLoading(false);
-    }
-  }, [orderId]);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-
-  const orig = (line: Rec, name: string) => fmt(line[name]);
-  const current = (line: Rec, name: string) => {
-    const lid = String(line.id);
-    return edits[lid] && name in edits[lid] ? edits[lid][name] : orig(line, name);
-  };
-  function setCell(lineId: string, name: string, v: string) {
-    setResult(null);
-    setEdits((e) => ({ ...e, [lineId]: { ...(e[lineId] ?? {}), [name]: v } }));
-  }
-
-  // which lines have at least one field that differs from the original
-  const dirtyLineIds = lines
-    .filter((line) => {
-      const lid = String(line.id);
-      const e = edits[lid];
-      return e && Object.keys(e).some((name) => e[name] !== orig(line, name));
-    })
-    .map((l) => String(l.id));
-
-  async function submit() {
-    if (dirtyLineIds.length === 0) return;
-    setSaving(true);
-    setResult(null);
-    let ok = 0;
-    const failures: string[] = [];
-    for (const line of lines) {
-      const lid = String(line.id);
-      if (!dirtyLineIds.includes(lid)) continue;
-      const e = edits[lid];
-      const patch: Record<string, unknown> = {};
-      for (const name of Object.keys(e)) {
-        if (e[name] !== orig(line, name)) {
-          const field = fields.find((f) => f.name === name);
-          patch[name] = coerce(field?.type ?? "Edm.String", e[name]);
-        }
-      }
-      try {
-        await api.patchSalesOrderLine(lid, patch);
-        ok++;
-      } catch (err) {
-        failures.push(`${fmt(line.lineObjectNumber) || lid.slice(0, 8)}: ${(err as Error).message}`);
-      }
-    }
-    setSaving(false);
-    setResult(
-      failures.length === 0
-        ? { ok: true, text: `Saved ${ok} line(s).` }
-        : { ok: false, text: `${ok} saved, ${failures.length} failed — ${failures[0]}` },
-    );
-    load();
-  }
-
-  return (
-    <div className="lines-section">
-      <div className="lines-head">
-        <h4>Sales order lines</h4>
-        <button className="primary" onClick={submit} disabled={saving || dirtyLineIds.length === 0}>
-          {saving ? "Submitting…" : `Submit line changes${dirtyLineIds.length ? ` (${dirtyLineIds.length})` : ""}`}
+  if (confirm) {
+    return (
+      <>
+        <button className="primary" onClick={run}>
+          Confirm create pick
         </button>
-      </div>
-
-      {error && <div className="msg err">{error}</div>}
-      {result && <div className={`msg ${result.ok ? "ok" : "err"}`}>{result.text}</div>}
-      {loading && <p className="hint">Loading lines…</p>}
-
-      {!loading && lines.length === 0 && <p className="hint">This order has no lines.</p>}
-
-      {lines.length > 0 && (
-        <div className="table-wrap">
-          <table className="dense grid-edit">
-            <thead>
-              <tr>
-                {fields.map((f) => (
-                  <th key={f.name}>{f.name}</th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              {lines.map((line) => {
-                const lid = String(line.id);
-                return (
-                  <tr key={lid} className={dirtyLineIds.includes(lid) ? "row-dirty" : ""}>
-                    {fields.map((f) => {
-                      const ro = READONLY.has(f.name);
-                      const isDirty =
-                        edits[lid] && f.name in edits[lid] && edits[lid][f.name] !== orig(line, f.name);
-                      return (
-                        <td key={f.name} className={isDirty ? "cell-dirty" : ""}>
-                          <FieldInput
-                            field={f}
-                            value={current(line, f.name)}
-                            disabled={ro}
-                            onChange={(v) => setCell(lid, f.name, v)}
-                          />
-                        </td>
-                      );
-                    })}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
-      )}
-    </div>
+        <button onClick={() => setConfirm(false)}>Cancel</button>
+      </>
+    );
+  }
+  return (
+    <button
+      onClick={() => setConfirm(true)}
+      disabled={picking || dirty > 0}
+      title={
+        dirty > 0
+          ? "Submit or discard your changes first — Create Pick runs on the saved order"
+          : "Create a warehouse pick for this order in Business Central"
+      }
+    >
+      {picking ? "Creating pick…" : "Create Pick"}
+    </button>
   );
 }

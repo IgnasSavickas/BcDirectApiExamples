@@ -1,10 +1,15 @@
+export type AuthType = "oauth" | "basic";
+
 export interface Setup {
+  auth_type: AuthType;
   tenant_id: string;
   client_id: string;
+  username: string;
   environment: string;
   company: string;
   base_url: string;
   has_client_secret: boolean;
+  has_password: boolean;
   updated_at: string;
 }
 
@@ -170,24 +175,22 @@ export const api = {
   // Sales order card + lines (Marinar custom API)
   marinarFields: (entity: string) =>
     req<{ fields: EntityField[] }>(`/api/marinar/fields/${encodeURIComponent(entity)}`),
-  getSalesOrder: (id: string) =>
-    req<{ order: Rec }>(`/api/marinar/sales-orders/${encodeURIComponent(id)}`),
-  patchSalesOrder: (id: string, patch: Record<string, unknown>) =>
-    req<{ order: Rec }>(`/api/marinar/sales-orders/${encodeURIComponent(id)}`, {
+  // Document cards (sales / transfer orders): header record + lines.
+  getRecord: (entity: string, id: string) =>
+    req<{ record: Rec }>(`/api/marinar/records/${entity}/${encodeURIComponent(id)}`),
+  patchRecord: (entity: string, id: string, patch: Record<string, unknown>) =>
+    req<{ record: Rec }>(`/api/marinar/records/${entity}/${encodeURIComponent(id)}`, {
       method: "PATCH",
       body: JSON.stringify(patch),
     }),
-  deleteSalesOrder: (id: string) =>
-    req<{ ok: true }>(`/api/marinar/sales-orders/${encodeURIComponent(id)}`, {
+  deleteRecord: (entity: string, id: string) =>
+    req<{ ok: true }>(`/api/marinar/records/${entity}/${encodeURIComponent(id)}`, {
       method: "DELETE",
     }),
-  getSalesOrderLines: (id: string) =>
-    req<{ lines: Rec[] }>(`/api/marinar/sales-orders/${encodeURIComponent(id)}/lines`),
-  patchSalesOrderLine: (id: string, patch: Record<string, unknown>) =>
-    req<{ line: Rec }>(`/api/marinar/sales-order-lines/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      body: JSON.stringify(patch),
-    }),
+  getDocumentLines: (entity: string, id: string) =>
+    req<{ linesEntity: string; lines: Rec[] }>(
+      `/api/marinar/records/${entity}/${encodeURIComponent(id)}/lines`,
+    ),
 
   // Planning worksheet (Marinar planningOrders); the list uses getLive("planningOrders").
   createPlanningOrder: (body: Record<string, unknown>) =>
