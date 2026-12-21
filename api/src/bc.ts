@@ -150,6 +150,12 @@ export const LIVE_ENTITIES: Record<
   planningBatches: { label: "Planning Batches", route: "tenging/marinar/v1.0", actions: [] },
   // Read-only lookup for the worksheet's locationCode drill-down.
   locations: { label: "Locations", route: "tenging/marinar/v1.0", actions: [] },
+  // Read-only daily inventory count per location/date/item (Marinar-BC-Apis #21, WI 10921).
+  dailyInventoryCalculations: {
+    label: "Daily Inventory Calculations",
+    route: "tenging/marinar/v1.0",
+    actions: [],
+  },
 };
 
 export function assertEntity(entity: string): void {

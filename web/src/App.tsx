@@ -13,6 +13,7 @@ type Tab =
   | "purchaseOrders"
   | "salesOrders"
   | "planning"
+  | "dailyInventory"
   | "delivery";
 
 export function App() {
@@ -54,6 +55,12 @@ export function App() {
             Planning worksheet
           </button>
           <button
+            className={tab === "dailyInventory" ? "active" : ""}
+            onClick={() => setTab("dailyInventory")}
+          >
+            Daily Inventory (live)
+          </button>
+          <button
             className={tab === "delivery" ? "active" : ""}
             onClick={() => setTab("delivery")}
           >
@@ -77,6 +84,13 @@ export function App() {
         )}
         {tab === "salesOrders" && <SalesOrders />}
         {tab === "planning" && <PlanningWorksheet />}
+        {tab === "dailyInventory" && (
+          <LiveEntity
+            entity="dailyInventoryCalculations"
+            title="Daily Inventory Calculations — live from Business Central"
+            subtitle="Read-only daily inventory count per location, date and item (Marinar custom API, 30 per page). Deleted rows are included — filter on deleted to hide them."
+          />
+        )}
         {tab === "delivery" && <DeliverySheet />}
       </main>
     </div>
